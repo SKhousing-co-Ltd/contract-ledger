@@ -26,6 +26,9 @@ begin
   -- 2行目：未払金 ／ 預り金（補助 1）30,630
   select count(*) into v from ct_journal_entries where contract_no = 1100901 and entry_type = 'withholding';
   if v <> 3 then raise exception '源泉税の仕訳の件数が不正: %', v; end if;
+  -- 摘要：物件名 契約名源泉税 ○年○月分 取引先名
+  select description into t from ct_journal_entries where contract_no = 1100901 and entry_type = 'withholding' and period = '2028-05-01';
+  if t <> 'テストビル 顧問料源泉税 2028年5月分 G税理士事務所' then raise exception '源泉税の摘要が不正: %', t; end if;
   select dr_account || '>' || cr_account || ' sub ' || coalesce(cr_sub_code, '') || ' ' || dr_amount into t
     from ct_journal_entries where contract_no = 1100901 and entry_type = 'withholding' and period = '2028-05-01';
   if t <> '3140>3180 sub 1 30630' then raise exception '源泉税の仕訳が不正: %', t; end if;

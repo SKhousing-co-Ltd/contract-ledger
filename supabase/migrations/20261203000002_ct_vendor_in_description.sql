@@ -263,7 +263,8 @@ begin
       values (m, v_date, 'withholding', 'auto', r.contract_id, r.contract_no,
         r.counter_account_code, r.counter_sub_code, r.property_code, r.vendor_code, v_wh, 0, null,
         v_wh_acc, v_wh_sub, r.property_code, r.vendor_code, v_wh, 0, null,
-        concat_ws(' ', r.description, '源泉税'));
+        -- 例：本社 顧問料源泉税 2026年11月分 ○○税理士事務所
+        concat_ws(' ', r.property_name, r.contract_name || '源泉税', to_char(m, 'YYYY"年"FMMM"月分"'), ct_vendor_short(r.vendor_name)));
       n_withholding := n_withholding + 1;
     end if;
   end loop;
