@@ -46,6 +46,8 @@ export function purchaseTaxCode(baseCode: string, account: number, property: Pic
  *  - csv_sub_by_account  出力時に当てはめる科目ごとの補助科目「科目:補助」（既定は空＝使わない）。
  *                        補助科目は契約の相手補助科目コードで持つ（3150→9、1550→1 は契約側の既定値 counter_sub_defaults）。
  *                        仕訳に補助科目が入っていればそちらを優先し、無いときにこの対応表、それも無ければ csv_sub_default
+ *  - csv_sub_as_bank     補助科目を「銀行コード」の列に出す科目（カンマ区切り、既定 1550 前払費用）。
+ *                        会計ソフトで前払費用の内訳を銀行コードで管理しているため。補助科目の列は csv_sub_default
  * 源泉税の仕訳（相手科目／預り金）は会計ソフトのサンプルに合わせ、両側のセグメント1を物件コードにする。
  *  - csv_tax_code_none / csv_rate_kbn_none 消費税の無い側のコード（既定 0 / 0）
  *  - csv_slip_no         blank（既定。会計ソフトで採番）／ sequential … 画面で指定した番号から連番
@@ -61,6 +63,7 @@ export const CSV_DEFAULTS: Record<string, string> = {
   csv_counter_segment: '0',
   csv_sub_default: '0',
   csv_sub_by_account: '',
+  csv_sub_as_bank: '1550',
   csv_tax_code_none: '0',
   csv_rate_kbn_none: '0',
   csv_slip_no: 'blank',
@@ -97,6 +100,9 @@ export function buildJournalRows(entries: JournalEntry[], o: CsvOptions): string
     get('csv_sub_by_account').split(',').map((x) => x.split(':').map((y) => y.trim())).filter(([a, b]) => a && b).map(([a, b]) => [Number(a), b]),
   )
 
+  // 補助科目を銀行コードの列に出す科目（既定 1550 前払費用）
+  const subAsBank = new Set(get('csv_sub_as_bank').split(',').map((x) => Number(x.trim())).filter(Boolean))
+
   // 経過勘定（未払金・未払費用・前払費用 など）と預金の側は物件で分けない
   const isCounter = (code: number) => code === cash || Boolean(acc.get(code)?.is_accrual)
 
@@ -107,10 +113,12 @@ export function buildJournalRows(entries: JournalEntry[], o: CsvOptions): string
     const property = isCounter(account) && !segmentByProperty ? get('csv_counter_segment') : s(dept)
     const taxCode = t ? purchaseTaxCode(s(t.kokuyo_tax_code), account, dept == null ? undefined : props.get(dept), common) : ''
     const taxAmt = Number(taxAmount || 0)
+    const subCode = sub || subByAccount.get(account) || ''
+    const asBank = subAsBank.has(account)
     return {
       // 科目, 補助, 部門, 取引先, 銀行, セグメント1, 消費税コード, 消費税率区分
       cols: [
-        s(account), sub || subByAccount.get(account) || get('csv_sub_default'), toSegment ? '' : property, s(vendor), '', toSegment ? property : '',
+        s(account), (asBank ? '' : subCode) || get('csv_sub_default'), toSegment ? '' : property, s(vendor), asBank ? subCode : '', toSegment ? property : '',
         t ? taxCode : get('csv_tax_code_none'), t ? s(t.kokuyo_rate_kbn) : get('csv_rate_kbn_none'),
       ],
       amount: String(Number(amount) + (inclusive ? taxAmt : 0)),

@@ -108,6 +108,10 @@ const cases: [string, unknown, unknown][] = [
   ['sub from entry', csvRow({}, { cr_account: 3150, cr_sub_code: '9' }).split(',')[13], '9'],
   ['sub empty → 0', csvRow({}, { cr_account: 3150 }).split(',')[13], '0'],
   ['sub table setting', csvRow({ csv_sub_by_account: '3150:2' }, { cr_account: 3150 }).split(',')[13], '2'],
+  // 1550 前払費用の補助科目は銀行コードの列（借方 F 列＝5、貸方 Q 列＝16）。補助科目の列は 0
+  ['1550 sub → Q column', (() => { const r = csvRow({}, { cr_account: 1550, cr_sub_code: '1' }).split(','); return [r[13], r[16]] })(), ['0', '1']],
+  ['1550 sub → F column', (() => { const r = csvRow({}, { dr_account: 1550, dr_sub_code: '1', cr_account: 1120 }).split(','); return [r[2], r[5]] })(), ['0', '1']],
+  ['3150 sub stays in N', (() => { const r = csvRow({}, { cr_account: 3150, cr_sub_code: '9' }).split(','); return [r[13], r[16]] })(), ['9', '']],
   // 源泉税の2行目：サンプル1の「未払金／預り金（補助1）」と同じ形（両側のセグメントが物件コード、消費税なし）
   ['csv withholding row', csvRow({}, {
     entry_type: 'withholding', dr_account: 3140, dr_sub_code: null, dr_amount: 30630, dr_tax_amount: 0, dr_tax_code: null,
