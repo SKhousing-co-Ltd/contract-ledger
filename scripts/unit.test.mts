@@ -3,6 +3,7 @@ import { parseDateInput, subtractMonths } from '../src/lib/format.ts'
 import { addMonthsKeepEnd, termInfo, termMonthsOf } from '../src/lib/term.ts'
 import { buildJournalRows } from '../src/lib/csv.ts'
 import { IMPORT_COLUMNS, parseCsv, readImport, templateRows } from '../src/lib/contractImport.ts'
+import { readVendorList, toFullWidthKana } from '../src/lib/vendorImport.ts'
 import { counterSubDefault, nextCounterSub, withholdingTax } from '../src/lib/contractRules.ts'
 
 // 契約の一括取り込み：テンプレートに1行足した CSV を読む
@@ -156,6 +157,8 @@ const cases: [string, unknown, unknown][] = [
   ['auto default', termInfo(c({ service_end: '2022-07-31', renewal_type: '自動更新' }), T).termSource, 'default'],
   ['auto input 6', termInfo(c({ service_end: '2025-03-31', renewal_type: '自動更新', renewal_term_months: 6 }), T).date, '2027-03-31'],
   ['auto today', termInfo(c({ service_end: '2025-10-16', renewal_type: '自動更新', renewal_term_months: 12 }), T).date, '2026-10-16'],
+  ['kana full', toFullWidthKana('ｶ)ﾎﾃﾙﾌﾟﾘﾝｾｽ ABC'), 'カ)ホテルプリンセス ABC'],
+  ['vendor list', readVendorList('ｺｰﾄﾞ,正式名称,簡略名称,連想,得意先採用,仕入先採用,資産購入先,資産売却先,リース取引先\n15,ﾎﾃﾙ管理組合,x,y,0,1,0,0,0\n20,Open AI, LLC,x,y,0,1,0,0,0\n').rows, [{ code: 15, name: 'ホテル管理組合' }, { code: 20, name: 'Open AI, LLC' }]],
 ]
 
 let bad = 0

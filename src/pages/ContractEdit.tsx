@@ -172,6 +172,7 @@ export default function ContractEdit() {
   const isVariable = form.amount_basis === '従量' || form.amount_basis === '手入力'
   // 立替金・仮払金など BS の科目に計上する行があるか（立替先の取引先コードを使う）
   const hasBsLine = items.some((x) => masters.accounts.find((a) => a.code === x.pl_account_code)?.bs_pl === 'BS')
+  const showAdv = hasBsLine || form.advance_vendor_code != null
   const advanceVendorName = masters.vendors.find((v) => v.code === form.advance_vendor_code)?.name
   // 契約金額 ＝ 内訳の合計。損益科目は金額が一番大きい行の科目（一覧・計上対象の判定用）
   const lineTotal = items.some((x) => x.amount_excl != null) ? items.reduce((a, b) => a + Number(b.amount_excl ?? 0), 0) : null
@@ -597,7 +598,7 @@ export default function ContractEdit() {
               <span className="muted small">1行なら今までどおり。行を足すと、物件・科目ごとに計上が分かれます（支払は1本）</span>
             </div>
             <table className="data compact lines-table">
-              <thead><tr><th>物件</th><th>項目</th><th className="r">税抜金額</th><th>損益科目</th><th>補助</th><th /></tr></thead>
+              <thead><tr><th>物件</th><th>項目</th><th className="r">税抜金額</th><th>損益科目</th><th>補助</th>{showAdv && <th title="立替金など資産科目の行の借方に入れる取引先（支払先とは別）">立替先</th>}<th /></tr></thead>
               <tbody>
                 {items.map((x, i) => (
                   <tr key={i}>
@@ -610,6 +611,15 @@ export default function ContractEdit() {
                     <td><AccountSelect value={x.pl_account_code ?? null} accounts={accounts} filter={(a) => a.bs_pl !== 'BS' || a.code === 1520}
                       onChange={(v) => setLine(i, { pl_account_code: v })} /></td>
                     <td><input className="narrow" value={x.pl_sub_code ?? ''} onChange={(e) => setLine(i, { pl_sub_code: e.target.value || null })} /></td>
+                    {showAdv && (
+                      <td>
+                        {masters.accounts.find((a) => a.code === x.pl_account_code)?.bs_pl === 'BS' && (
+                          <input className="narrow mono" list="vendor-codes" value={form.advance_vendor_code ?? ''} placeholder="取引先"
+                            title={advanceVendorName ?? '空欄なら支払先と同じ'}
+                            onChange={(e) => upd('advance_vendor_code', e.target.value ? Number(e.target.value) : null)} />
+                        )}
+                      </td>
+                    )}
                     <td>{items.length > 1 && <button type="button" className="small" aria-label="この行を削除" onClick={() => setItems((xs) => xs.filter((_, j) => j !== i))}>×</button>}</td>
                   </tr>
                 ))}
@@ -618,7 +628,7 @@ export default function ContractEdit() {
                 <tr>
                   <td colSpan={2}>契約金額（合計）</td>
                   <td className="r mono"><b>{yen(lineTotal)}</b></td>
-                  <td colSpan={3} className="small">
+                  <td colSpan={showAdv ? 4 : 3} className="small">
                     消費税
                     <span className="inline-money"><MoneyInput value={form.tax_amount} onChange={(v) => { setTaxAuto(false); upd('tax_amount', v) }} /></span>
                     {taxAuto ? <span className="muted">（自動・{Number(rate) * 100}%切捨て）</span> : (
@@ -644,18 +654,12 @@ export default function ContractEdit() {
                 <Select value={form.payment_method} onChange={(v) => upd('payment_method', v || null)} options={withCurrent(options('payment_method'), form.payment_method)} />
               </Field>
             </div>
-            {(hasBsLine || form.advance_vendor_code != null) && (
-              <div className="grid sub-grid">
-                <Field label="立替先の取引先コード" hint={advanceVendorName
-                  ? `立替金など BS 科目の行は、借方の取引先を「${advanceVendorName}」にします（貸方は支払先の取引先）`
-                  : '立替金・仮払金などの借方に入れる取引先（支払先とは別）。空欄なら支払先と同じ'}>
-                  <input className="mono" list="vendor-codes" value={form.advance_vendor_code ?? ''}
-                    onChange={(e) => upd('advance_vendor_code', e.target.value ? Number(e.target.value) : null)} />
-                </Field>
-                {form.advance_vendor_code != null && !advanceVendorName && (
-                  <p className="danger-text small">取引先マスタに無いコードです。マスタ → 取引先で登録してください。</p>
-                )}
-              </div>
+            {showAdv && (
+              <p className={`small ${form.advance_vendor_code != null && !advanceVendorName ? 'danger-text' : 'muted'}`}>
+                立替先：{form.advance_vendor_code == null ? '未入力（借方も支払先の取引先になります）'
+                  : advanceVendorName ? `${form.advance_vendor_code} ${advanceVendorName}（立替金の行の借方に入ります。貸方は支払先）`
+                  : `${form.advance_vendor_code} は取引先マスタに無いコードです。マスタ → 取引先で登録してください。`}
+              </p>
             )}
             {(withholdingOk || Number(form.withholding_amount) > 0) && (
               <div className="sub-grid">
