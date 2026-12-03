@@ -60,11 +60,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setProfile((res.data as Profile | null) ?? null)
   }, [userId])
 
+  // Supabase は1回に1000行までしか返さないので、取引先は1000件ずつ全部読む
+  const fetchAllVendors = async () => {
+    const all: Vendor[] = []
+    for (let from = 0; ; from += 1000) {
+      const res = await supabase.from('ct_vendors').select('*').order('code').range(from, from + 999)
+      if (res.error) return res
+      all.push(...(res.data as Vendor[]))
+      if (res.data.length < 1000) return { data: all, error: null }
+    }
+  }
+
   const reloadMasters = useCallback(async () => {
     const [p, a, v, t, c, s] = await Promise.all([
       supabase.from('ct_properties').select('*').order('sort').order('code'),
       supabase.from('ct_accounts').select('*').order('code'),
-      supabase.from('ct_vendors').select('*').order('code'),
+      fetchAllVendors(),
       supabase.from('ct_tax_codes').select('*').order('sort'),
       supabase.from('ct_code_values').select('*').order('category').order('sort'),
       supabase.from('ct_settings').select('*').order('key'),
