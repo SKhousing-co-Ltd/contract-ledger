@@ -45,7 +45,12 @@ begin
   if v <> 40700 then raise exception '科目明細の支払額が不正: %', v; end if;
   select string_agg(description, ' / ' order by dr_account) into t from ct_journal_entries where contract_no = 1100911 and entry_type = 'accrual' and period = '2028-09-01';
   -- 摘要は「物件名 項目名 ○年○月分」（契約名と項目名を重ねない）
-  if t <> 'テストビル PM 2028年9月分 / テストビル BM 2028年9月分' then raise exception '摘要が不正: %', t; end if;
+  if t <> 'テストビル PM 2028年9月分 Jビル管理 / テストビル BM 2028年9月分 Jビル管理' then raise exception '摘要が不正: %', t; end if;
+  -- 取引先名は株式会社・㈱などを外して短く
+  if ct_vendor_short('株式会社 大末テクノサービス') <> '大末テクノサービス' or ct_vendor_short('ジャパンエレベータサービスホールディングス㈱') <> 'ジャパンエレベータサービスホールディングス'
+     or ct_vendor_short('東洋テック（株）') <> '東洋テック' or ct_vendor_short(null) is not null then
+    raise exception '取引先名の省略が不正';
+  end if;
 
   -- 物件ごとに違う科目：明細の1行 ＝ 計上1行（ビル BM・PM、ホテル 客室清掃）。メモ行は使わない
   select string_agg(dr_dept || ':' || dr_account || ':' || dr_amount, ' ' order by dr_dept, dr_account) into t
