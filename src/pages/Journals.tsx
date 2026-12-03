@@ -26,7 +26,14 @@ export default function Journals() {
   const load = useCallback(async () => {
     setRows(null)
     try {
-      const r = check(await supabase.from('ct_journal_entries').select('*').eq('period', period).order('entry_type').order('contract_no').order('id').range(0, 9999)) as JournalEntry[]
+      const r = check(await supabase.from('ct_journal_entries').select('*').eq('period', period).order('contract_no').order('id').range(0, 9999)) as JournalEntry[]
+      // 契約ごとに「計上 → 源泉税 → 支払」の順（CSV もこの順で出る）。調整仕訳は最後
+      const rank: Record<string, number> = { accrual: 0, withholding: 1, payment: 2, adjust: 3 }
+      r.sort((a, b) =>
+        (a.entry_type === 'adjust' ? 1 : 0) - (b.entry_type === 'adjust' ? 1 : 0)
+        || Number(a.contract_no ?? 0) - Number(b.contract_no ?? 0)
+        || rank[a.entry_type] - rank[b.entry_type]
+        || a.id - b.id)
       setRows(r)
       setSelected(new Set())
     } catch (e) {
