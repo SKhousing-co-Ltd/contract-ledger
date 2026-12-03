@@ -170,6 +170,9 @@ export default function ContractEdit() {
 
   const isCycle = form.billing_cycle === '年次' || form.billing_cycle === '半年'
   const isVariable = form.amount_basis === '従量' || form.amount_basis === '手入力'
+  // 立替金・仮払金など BS の科目に計上する行があるか（立替先の取引先コードを使う）
+  const hasBsLine = items.some((x) => masters.accounts.find((a) => a.code === x.pl_account_code)?.bs_pl === 'BS')
+  const advanceVendorName = masters.vendors.find((v) => v.code === form.advance_vendor_code)?.name
   // 契約金額 ＝ 内訳の合計。損益科目は金額が一番大きい行の科目（一覧・計上対象の判定用）
   const lineTotal = items.some((x) => x.amount_excl != null) ? items.reduce((a, b) => a + Number(b.amount_excl ?? 0), 0) : null
   const mainLine = [...items].sort((a, b) => Number(b.amount_excl ?? 0) - Number(a.amount_excl ?? 0))[0]
@@ -226,7 +229,10 @@ export default function ContractEdit() {
       const ex = isVariable ? null : Math.floor(Number(x.amount_excl ?? 0) / n)
       const lt = total ? Math.floor((tax * Number(x.amount_excl ?? 0)) / total / n) : 0
       const where = items.length > 1 ? `（${s.propertyName(x.property_code ?? form.property_code)}${x.item_name ? '・' + x.item_name : ''}）` : ''
-      rows.push({ kind: '計上', dr: `${acc(x.pl_account_code)}${where}`, cr: counter, amount: ex == null ? null : ex + (liability ? lt : 0) })
+      // 立替金など BS 科目の行は、借方の取引先が立替先になる
+      const bs = masters.accounts.find((a) => a.code === x.pl_account_code)?.bs_pl === 'BS'
+      const drVendor = bs && form.advance_vendor_code != null ? `［取引先 ${form.advance_vendor_code}］` : ''
+      rows.push({ kind: '計上', dr: `${acc(x.pl_account_code)}${where}${drVendor}`, cr: counter, amount: ex == null ? null : ex + (liability ? lt : 0) })
     }
     const wh = withholdingOk ? Number(form.withholding_amount ?? 0) : 0
     if (wh > 0) rows.push({ kind: '源泉税', dr: counter, cr: `${s.setting('withholding_account') || 3180} 預り金（補助${s.setting('withholding_sub_code') || 1}）`, amount: wh })
@@ -638,6 +644,19 @@ export default function ContractEdit() {
                 <Select value={form.payment_method} onChange={(v) => upd('payment_method', v || null)} options={withCurrent(options('payment_method'), form.payment_method)} />
               </Field>
             </div>
+            {(hasBsLine || form.advance_vendor_code != null) && (
+              <div className="grid sub-grid">
+                <Field label="立替先の取引先コード" hint={advanceVendorName
+                  ? `立替金など BS 科目の行は、借方の取引先を「${advanceVendorName}」にします（貸方は支払先の取引先）`
+                  : '立替金・仮払金などの借方に入れる取引先（支払先とは別）。空欄なら支払先と同じ'}>
+                  <input className="mono" list="vendor-codes" value={form.advance_vendor_code ?? ''}
+                    onChange={(e) => upd('advance_vendor_code', e.target.value ? Number(e.target.value) : null)} />
+                </Field>
+                {form.advance_vendor_code != null && !advanceVendorName && (
+                  <p className="danger-text small">取引先マスタに無いコードです。マスタ → 取引先で登録してください。</p>
+                )}
+              </div>
+            )}
             {(withholdingOk || Number(form.withholding_amount) > 0) && (
               <div className="sub-grid">
                 <label className="check">

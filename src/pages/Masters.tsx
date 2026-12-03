@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useSession } from '../lib/session'
 import { ErrorBox, Notice, PageHeader } from '../components/ui'
+import { readVendorList, type VendorListResult } from '../lib/vendorImport'
 
 type ColType = 'text' | 'number' | 'bool' | 'select'
 interface Col {
@@ -114,8 +115,89 @@ export default function Masters() {
           <button key={d.id} className={tab === d.id ? 'on' : ''} onClick={() => setTab(d.id)}>{d.label}</button>
         ))}
       </div>
+      {def.id === 'vendors' && (s.isAdmin || (s.isAccounting && s.canEdit)) && <VendorListImport />}
       <MasterTable key={def.id} def={def} canWrite={canWrite} />
     </>
+  )
+}
+
+/** 会計ソフトの取引先リスト（実在取引先登録リスト(簡略型).csv）から取引先マスタを登録・更新する */
+function VendorListImport() {
+  const { masters, reloadMasters } = useSession()
+  const [result, setResult] = useState<VendorListResult | null>(null)
+  const [fileName, setFileName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+
+  const current = useMemo(() => new Map(masters.vendors.map((v) => [v.code, v.name])), [masters.vendors])
+  const added = result?.rows.filter((r) => !current.has(r.code)) ?? []
+  const renamed = result?.rows.filter((r) => current.has(r.code) && current.get(r.code) !== r.name) ?? []
+
+  async function onFile(f: File | undefined) {
+    setError(null); setMsg(null); setResult(null)
+    if (!f) return
+    setFileName(f.name)
+    try {
+      const buf = new Uint8Array(await f.arrayBuffer())
+      const { default: Encoding } = await import('encoding-japanese')
+      const text = Encoding.convert(buf, { to: 'UNICODE', from: Encoding.detect(buf) || 'SJIS', type: 'string' }) as unknown as string
+      setResult(readVendorList(text))
+    } catch (e) {
+      setError(`ファイルを読み込めませんでした：${(e as Error).message}`)
+    }
+  }
+
+  async function apply() {
+    const rows = [...added, ...renamed]
+    if (!rows.length) return
+    setBusy(true); setError(null)
+    try {
+      for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await supabase.from('ct_vendors').upsert(rows.slice(i, i + 500), { onConflict: 'code' })
+        if (error) throw error
+      }
+      setMsg(`取引先を ${added.length} 件追加、${renamed.length} 件の名前を更新しました。`)
+      setResult(null)
+      await reloadMasters()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>取引先リストの取り込み</h2>
+      <p className="muted small">
+        会計ソフトから出した「実在取引先登録リスト(簡略型)」の CSV を選ぶと、取引先マスタに追加・更新します。半角カナは全角にして登録します。
+        リストに無い取引先は消しません。
+      </p>
+      <ErrorBox error={error} />
+      {msg && <Notice tone="ok">{msg}</Notice>}
+      <input type="file" accept=".csv,text/csv" onChange={(e) => onFile(e.target.files?.[0])} disabled={busy} />
+      {result && (
+        <div className="import-summary">
+          <p>
+            {fileName}：{result.rows.length} 件読み込み　／　<b>追加 {added.length} 件</b>・<b>名前の更新 {renamed.length} 件</b>・変更なし {result.rows.length - added.length - renamed.length} 件
+            {result.skipped.length > 0 && <span className="danger-text">　読めなかった行 {result.skipped.length} 件</span>}
+          </p>
+          {renamed.length > 0 && (
+            <details>
+              <summary className="small">名前が変わる取引先（{renamed.length} 件）を見る</summary>
+              <ul className="small">{renamed.slice(0, 200).map((r) => <li key={r.code}>{r.code}：{current.get(r.code)} → {r.name}</li>)}</ul>
+            </details>
+          )}
+          {result.skipped.length > 0 && (
+            <ul className="small danger-text">{result.skipped.slice(0, 20).map((x) => <li key={x.line}>{x.line}行目：{x.reason}</li>)}</ul>
+          )}
+          <button className="primary" onClick={apply} disabled={busy || !(added.length + renamed.length)}>
+            {busy ? '登録中…' : `追加・更新する（${added.length + renamed.length} 件）`}
+          </button>
+        </div>
+      )}
+    </section>
   )
 }
 

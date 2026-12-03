@@ -53,6 +53,7 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { key: 'pl_sub_code', label: '損益補助科目', kind: 'text', note: '', example: '' },
   { key: 'counter_account_code', label: '相手科目コード', kind: 'int', note: '空欄は支払月から自動（翌月払い→3150 未払費用 など）', example: '' },
   { key: 'counter_sub_code', label: '相手補助科目', kind: 'text', note: '空欄は相手科目から自動（3150→9、1550→1）', example: '' },
+  { key: 'advance_vendor_code', label: '立替先取引先コード', kind: 'int', note: '立替金など資産科目の行で、借方の取引先を支払先と分けるときのコード（例：管理組合 15）', example: '' },
   { key: 'withholding_amount', label: '源泉徴収税額', kind: 'money', note: '顧問料など源泉徴収のある報酬の月額。毎月「相手科目／預り金」の仕訳を作り、支払額から差し引く', example: '' },
   { key: 'recognition_method', label: '計上方式', kind: 'code', category: 'recognition_method', fallback: '月割', note: '空欄は月割', example: '' },
   { key: 'journal_date_rule', label: '仕訳日ルール', kind: 'code', category: 'journal_date_rule', fallback: '月末', note: '空欄は月末', example: '' },
