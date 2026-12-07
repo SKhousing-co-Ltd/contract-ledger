@@ -1,23 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase, check } from '../lib/supabase'
 import { useSession } from '../lib/session'
 import type { BalanceRow, OpeningBalance } from '../lib/types'
 import { addMonths, downloadCsvUtf8, fromMonthInput, monthLabel, monthStart, toMonthInput, yen } from '../lib/format'
+import { readGlBalances, type GlBalanceResult } from '../lib/glBalanceImport'
 import { AccountSelect, Empty, ErrorBox, Field, Loading, MoneyInput, Notice, PageHeader } from '../components/ui'
 
-interface ContractRef { id: number; contract_no: number; version: number; contract_name: string; property_code: number; vendor_name: string | null }
+interface ContractRef { id: number; contract_no: number; version: number; contract_name: string; property_code: number; vendor_code: number | null; vendor_name: string | null }
 interface Suggest { contract_no: number; account_code: number; account_name: string; contract_name: string; property_name: string; amount: number; basis: string }
 
 export default function Balances() {
-  const { masters, propertyName, canEdit } = useSession()
+  const { masters, propertyName, canEdit, isAccounting } = useSession()
   const [from, setFrom] = useState(addMonths(monthStart(), -5))
   const [to, setTo] = useState(monthStart())
   const [rows, setRows] = useState<BalanceRow[] | null>(null)
   const [refs, setRefs] = useState<Map<number, ContractRef>>(new Map())
   const [sel, setSel] = useState<{ account: number; period: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'balance' | 'opening'>('balance')
+  const [tab, setTab] = useState<'balance' | 'vendor' | 'opening'>('balance')
 
   const load = useCallback(async () => {
     setRows(null)
@@ -25,7 +26,7 @@ export default function Balances() {
     try {
       const [b, c] = await Promise.all([
         supabase.rpc('ct_accrual_balances', { p_from: from, p_to: to }),
-        supabase.from('ct_contracts').select('id, contract_no, version, contract_name, property_code, vendor_name').order('version').range(0, 9999),
+        supabase.from('ct_contracts').select('id, contract_no, version, contract_name, property_code, vendor_code, vendor_name').order('version').range(0, 9999),
       ])
       setRows(check(b) as BalanceRow[])
       const m = new Map<number, ContractRef>()
@@ -97,6 +98,7 @@ export default function Balances() {
       <ErrorBox error={error} />
       <div className="tabs">
         <button className={tab === 'balance' ? 'on' : ''} onClick={() => setTab('balance')}>月末残高</button>
+        {isAccounting && <button className={tab === 'vendor' ? 'on' : ''} onClick={() => setTab('vendor')}>取引先別（会計と照合）</button>}
         <button className={tab === 'opening' ? 'on' : ''} onClick={() => setTab('opening')}>開始残高</button>
       </div>
 
@@ -181,6 +183,7 @@ export default function Balances() {
           </>
         ))}
 
+      {tab === 'vendor' && <VendorReconcile period={to} rows={rows} refs={refs} />}
       {tab === 'opening' && <Opening defaultPeriod={from} canEdit={canEdit} refs={refs} onChanged={load} />}
     </>
   )
@@ -357,5 +360,196 @@ function Opening({ defaultPeriod, canEdit, refs, onChanged }: { defaultPeriod: s
         </div>
       )}
     </section>
+  )
+}
+
+interface GlBalance { period: string; account_code: number; vendor_code: number; vendor_name: string | null; opening: number; debit: number; credit: number; closing: number; imported_at: string }
+
+/** 取引先別の残高：アプリの残高と、会計ソフトの「共通補助残高一覧表」を突き合わせる */
+function VendorReconcile({ period, rows, refs }: { period: string; rows: BalanceRow[] | null; refs: Map<number, ContractRef> }) {
+  const { masters, propertyName, canEdit } = useSession()
+  const accrualCodes = masters.accounts.filter((a) => a.is_accrual).map((a) => a.code)
+  const [gl, setGl] = useState<GlBalance[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<{ name: string; result: GlBalanceResult } | null>(null)
+  const [diffOnly, setDiffOnly] = useState(false)
+  const [open, setOpen] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setGl(null)
+    try {
+      setGl(check(await supabase.from('ct_gl_balances').select('*').eq('period', period).order('account_code').order('vendor_code')) as GlBalance[])
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [period])
+  useEffect(() => { load() }, [load])
+
+  async function onFile(f: File | undefined) {
+    setError(null); setMsg(null); setPending(null)
+    if (!f) return
+    try {
+      const buf = new Uint8Array(await f.arrayBuffer())
+      const { default: Encoding } = await import('encoding-japanese')
+      const text = Encoding.convert(buf, { to: 'UNICODE', from: Encoding.detect(buf) || 'SJIS', type: 'string' }) as unknown as string
+      setPending({ name: f.name, result: readGlBalances(text, accrualCodes) })
+    } catch (e) {
+      setError(`ファイルを読み込めませんでした：${(e as Error).message}`)
+    }
+  }
+
+  async function save() {
+    if (!pending) return
+    setBusy(true); setError(null)
+    try {
+      // その月の分は入れ替える（取り込み直しても重ならない）
+      check(await supabase.from('ct_gl_balances').delete().eq('period', period))
+      const data = pending.result.rows.map((r) => ({ ...r, period }))
+      for (let i = 0; i < data.length; i += 500) check(await supabase.from('ct_gl_balances').insert(data.slice(i, i + 500)))
+      setMsg(`${monthLabel(period)}の会計残高を ${data.length} 行取り込みました`)
+      setPending(null)
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // 科目×取引先で、アプリ残高と会計残高を並べる
+  const lines = useMemo(() => {
+    type Line = { key: string; account: number; vendor: number | null; name: string; app: number; gl: number | null; contracts: BalanceRow[] }
+    const m = new Map<string, Line>()
+    const get = (account: number, vendor: number | null) => {
+      const key = `${account}|${vendor ?? ''}`
+      let l = m.get(key)
+      if (!l) {
+        l = { key, account, vendor, name: masters.vendors.find((v) => v.code === vendor)?.name ?? '', app: 0, gl: null, contracts: [] }
+        m.set(key, l)
+      }
+      return l
+    }
+    ;(rows ?? []).filter((r) => r.period === period).forEach((r) => {
+      const c = r.contract_no ? refs.get(r.contract_no) : undefined
+      const l = get(r.account_code, c?.vendor_code ?? null)
+      if (!l.name && c?.vendor_name) l.name = c.vendor_name
+      l.app += Number(r.closing)
+      if (Number(r.closing) !== 0 || Number(r.debit) !== 0 || Number(r.credit) !== 0) l.contracts.push(r)
+    })
+    ;(gl ?? []).forEach((g) => {
+      const l = get(g.account_code, g.vendor_code)
+      l.gl = (l.gl ?? 0) + Number(g.closing)
+      if (!l.name && g.vendor_name) l.name = g.vendor_name
+    })
+    return [...m.values()]
+      .filter((l) => l.app !== 0 || (l.gl ?? 0) !== 0)
+      .sort((a, b) => a.account - b.account || (a.vendor ?? 0) - (b.vendor ?? 0))
+  }, [rows, gl, refs, period, masters.vendors])
+
+  const hasGl = (gl ?? []).length > 0
+  const shown = lines.filter((l) => !diffOnly || !hasGl || l.app !== (l.gl ?? 0))
+  const accounts = [...new Set(lines.map((l) => l.account))]
+  const accName = (c: number) => masters.accounts.find((a) => a.code === c)?.name ?? ''
+  const importedAt = gl?.[0]?.imported_at
+
+  return (
+    <>
+      <ErrorBox error={error} />
+      {msg && <Notice>{msg}</Notice>}
+      <section className="card">
+        <h2>{monthLabel(period)}　会計ソフトの残高を取り込む</h2>
+        <p className="muted small">
+          月末を締めたら、会計ソフトの「共通補助残高一覧表（月次）」（部門なし）を CSV で出力して取り込みます。
+          対象月は画面右上の「〜」側の月です。取り込むのは経過勘定の科目（{accrualCodes.join('・')}）だけで、同じ月を取り込み直すと入れ替わります。
+        </p>
+        {canEdit && <input type="file" accept=".csv,text/csv" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = '' }} />}
+        {importedAt && <p className="muted small">取込済み：{new Date(importedAt).toLocaleString('ja-JP')}（{gl?.length}行）</p>}
+        {pending && (
+          <div className="sub-grid">
+            <p>
+              {pending.name}：取り込む行 <b>{pending.result.rows.length}</b> 行
+              （対象外の科目 {pending.result.otherAccounts} 行は読み飛ばし）
+            </p>
+            <ul className="small">
+              {[...new Set(pending.result.rows.map((r) => r.account_code))].map((a) => (
+                <li key={a}>{a} {accName(a)}：{pending.result.rows.filter((r) => r.account_code === a).length} 取引先　月末残高 {yen(pending.result.rows.filter((r) => r.account_code === a).reduce((s, r) => s + r.closing, 0))}</li>
+              ))}
+            </ul>
+            {pending.result.skipped.length > 0 && (
+              <ul className="danger-text small">{pending.result.skipped.slice(0, 10).map((s) => <li key={s.line}>{s.line}行目：{s.reason}</li>)}</ul>
+            )}
+            <button className="primary" disabled={busy || pending.result.rows.length === 0} onClick={save}>{monthLabel(period)}分として取り込む</button>
+            <button onClick={() => setPending(null)}>やめる</button>
+          </div>
+        )}
+      </section>
+
+      {!rows || !gl ? <Loading /> : (
+        <>
+          <div className="toolbar">
+            <label className="check"><input type="checkbox" checked={diffOnly} onChange={(e) => setDiffOnly(e.target.checked)} disabled={!hasGl} /> 差額がある取引先だけ</label>
+            {!hasGl && <span className="muted small">この月の会計残高はまだ取り込まれていません（アプリの残高だけ表示しています）</span>}
+          </div>
+          {accounts.map((a) => {
+            const ls = shown.filter((l) => l.account === a)
+            const all = lines.filter((l) => l.account === a)
+            const sum = (f: (l: (typeof lines)[number]) => number) => all.reduce((s, l) => s + f(l), 0)
+            return (
+              <section className="card" key={a}>
+                <h2>{a} {accName(a)}</h2>
+                <table className="data compact">
+                  <thead>
+                    <tr><th>取引先</th><th className="r">アプリの残高</th>{hasGl && <><th className="r">会計の残高</th><th className="r">差額（アプリ以外）</th></>}</tr>
+                  </thead>
+                  <tbody>
+                    {ls.map((l) => {
+                      const diff = (l.gl ?? 0) - l.app
+                      return (
+                        <Fragment key={l.key}>
+                          <tr className={l.contracts.length ? 'clickable' : ''} onClick={() => l.contracts.length && setOpen(open === l.key ? null : l.key)}>
+                            <td>
+                              <span className="mono">{l.vendor ?? '—'}</span>　{l.name || (l.vendor == null ? '（取引先未設定）' : '')}
+                              {l.vendor === 999999 && <span className="muted small">　取引先を決めずに入れた仕訳の合計（中身は会計ソフトの補助元帳で確認）</span>}
+                              {l.contracts.length > 0 && <span className="muted small">　{open === l.key ? '▲' : '▼'} 契約 {l.contracts.length}件</span>}
+                            </td>
+                            <td className="r mono">{l.app || l.contracts.length ? yen(l.app) : '—'}</td>
+                            {hasGl && <>
+                              <td className="r mono">{l.gl == null ? '—' : yen(l.gl)}</td>
+                              <td className={`r mono${diff !== 0 ? ' neg' : ''}`}>{diff === 0 ? '一致' : yen(diff)}</td>
+                            </>}
+                          </tr>
+                          {open === l.key && l.contracts.map((r) => {
+                            const c = r.contract_no ? refs.get(r.contract_no) : undefined
+                            return (
+                              <tr key={`${l.key}-${r.contract_no}`} className="sub-row">
+                                <td className="small">　└ {c ? <Link to={`/contracts/${c.id}`}>{r.contract_no}</Link> : r.contract_no}　{c ? propertyName(c.property_code) : ''} {c?.contract_name}</td>
+                                <td className="r mono small">{yen(r.closing)}</td>
+                                {hasGl && <><td /><td /></>}
+                              </tr>
+                            )
+                          })}
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td>合計</td>
+                      <td className="r mono">{yen(sum((l) => l.app))}</td>
+                      {hasGl && <>
+                        <td className="r mono">{yen(sum((l) => l.gl ?? 0))}</td>
+                        <td className="r mono">{yen(sum((l) => (l.gl ?? 0) - l.app))}</td>
+                      </>}
+                    </tr>
+                  </tfoot>
+                </table>
+              </section>
+            )
+          })}
+        </>
+      )}
+    </>
   )
 }

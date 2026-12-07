@@ -4,6 +4,7 @@ import { addMonthsKeepEnd, termInfo, termMonthsOf } from '../src/lib/term.ts'
 import { buildJournalRows } from '../src/lib/csv.ts'
 import { IMPORT_COLUMNS, parseCsv, readImport, templateRows } from '../src/lib/contractImport.ts'
 import { readVendorList, toFullWidthKana } from '../src/lib/vendorImport.ts'
+import { readGlBalances } from '../src/lib/glBalanceImport.ts'
 import { counterSubDefault, nextCounterSub, withholdingTax } from '../src/lib/contractRules.ts'
 
 // 契約の一括取り込み：テンプレートに1行足した CSV を読む
@@ -159,6 +160,8 @@ const cases: [string, unknown, unknown][] = [
   ['auto today', termInfo(c({ service_end: '2025-10-16', renewal_type: '自動更新', renewal_term_months: 12 }), T).date, '2026-10-16'],
   ['kana full', toFullWidthKana('ｶ)ﾎﾃﾙﾌﾟﾘﾝｾｽ ABC'), 'カ)ホテルプリンセス ABC'],
   ['vendor list', readVendorList('ｺｰﾄﾞ,正式名称,簡略名称,連想,得意先採用,仕入先採用,資産購入先,資産売却先,リース取引先\n15,ﾎﾃﾙ管理組合,x,y,0,1,0,0,0\n20,Open AI, LLC,x,y,0,1,0,0,0\n').rows, [{ code: 15, name: 'ホテル管理組合' }, { code: 20, name: 'Open AI, LLC' }]],
+  ['gl balances', readGlBalances('科目コード,科目名称,コード,取引先,前月残高,当月借方,当月貸方,当月残高\n1510,貸付金,11,X,"300,000",,,"300,000"\n3150,未払費用,15,ﾎﾃﾙ管理組合,"-6,579","188,243","234,846","-53,182"\n3150,未払費用,,＊＊合計＊＊,"1",,,"1"\n', [3150]),
+    { rows: [{ account_code: 3150, vendor_code: 15, vendor_name: 'ホテル管理組合', opening: -6579, debit: 188243, credit: 234846, closing: -53182 }], otherAccounts: 1, skipped: [] }],
 ]
 
 let bad = 0
