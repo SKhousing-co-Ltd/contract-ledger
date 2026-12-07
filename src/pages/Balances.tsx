@@ -183,7 +183,7 @@ export default function Balances() {
           </>
         ))}
 
-      {tab === 'vendor' && <VendorReconcile period={to} rows={rows} refs={refs} />}
+      {tab === 'vendor' && <VendorReconcile period={to} from={from} months={months} rows={rows} refs={refs} />}
       {tab === 'opening' && <Opening defaultPeriod={from} canEdit={canEdit} refs={refs} onChanged={load} />}
     </>
   )
@@ -366,10 +366,10 @@ function Opening({ defaultPeriod, canEdit, refs, onChanged }: { defaultPeriod: s
 interface GlBalance { period: string; account_code: number; vendor_code: number; vendor_name: string | null; opening: number; debit: number; credit: number; closing: number; imported_at: string }
 
 /** 取引先別の残高：アプリの残高と、会計ソフトの「共通補助残高一覧表」を突き合わせる */
-function VendorReconcile({ period, rows, refs }: { period: string; rows: BalanceRow[] | null; refs: Map<number, ContractRef> }) {
+function VendorReconcile({ period, from, months, rows, refs }: { period: string; from: string; months: string[]; rows: BalanceRow[] | null; refs: Map<number, ContractRef> }) {
   const { masters, propertyName, canEdit } = useSession()
   const accrualCodes = masters.accounts.filter((a) => a.is_accrual).map((a) => a.code)
-  const [gl, setGl] = useState<GlBalance[] | null>(null)
+  const [glAll, setGl] = useState<GlBalance[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -380,12 +380,77 @@ function VendorReconcile({ period, rows, refs }: { period: string; rows: Balance
   const load = useCallback(async () => {
     setGl(null)
     try {
-      setGl(check(await supabase.from('ct_gl_balances').select('*').eq('period', period).order('account_code').order('vendor_code')) as GlBalance[])
+      // 1回に1000行までしか返らないので、期間分を1000行ずつ読む
+      const all: GlBalance[] = []
+      for (let i = 0; ; i += 1000) {
+        const r = check(await supabase.from('ct_gl_balances').select('*').gte('period', from).lte('period', period)
+          .order('period').order('account_code').order('vendor_code').range(i, i + 999)) as GlBalance[]
+        all.push(...r)
+        if (r.length < 1000) break
+      }
+      setGl(all)
     } catch (e) {
       setError((e as Error).message)
     }
-  }, [period])
+  }, [period, from])
   useEffect(() => { load() }, [load])
+  const gl = useMemo(() => glAll?.filter((g) => g.period === period) ?? null, [glAll, period])
+  const [view, setView] = useState<'month' | 'trend'>('month')
+  const [measure, setMeasure] = useState<'app' | 'gl' | 'diff'>('diff')
+
+  // 月別推移：科目×取引先 → 月ごとのアプリ残高・会計残高
+  const trend = useMemo(() => {
+    type Cell = { app: number; gl: number | null }
+    type T = { key: string; account: number; vendor: number | null; name: string; cells: Map<string, Cell>; contracts: Set<number> }
+    const m = new Map<string, T>()
+    const get = (account: number, vendor: number | null) => {
+      const key = `${account}|${vendor ?? ''}`
+      let t = m.get(key)
+      if (!t) { t = { key, account, vendor, name: masters.vendors.find((v) => v.code === vendor)?.name ?? '', cells: new Map(), contracts: new Set() }; m.set(key, t) }
+      return t
+    }
+    const cell = (t: T, p: string) => { let c = t.cells.get(p); if (!c) { c = { app: 0, gl: null }; t.cells.set(p, c) } return c }
+    ;(rows ?? []).forEach((r) => {
+      const c = r.contract_no ? refs.get(r.contract_no) : undefined
+      const t = get(r.account_code, c?.vendor_code ?? null)
+      if (!t.name && c?.vendor_name) t.name = c.vendor_name
+      cell(t, r.period).app += Number(r.closing)
+      if (r.contract_no && Number(r.closing) !== 0) t.contracts.add(r.contract_no)
+    })
+    ;(glAll ?? []).forEach((g) => {
+      const t = get(g.account_code, g.vendor_code)
+      if (!t.name && g.vendor_name) t.name = g.vendor_name
+      const c = cell(t, g.period)
+      c.gl = (c.gl ?? 0) + Number(g.closing)
+    })
+    return [...m.values()]
+      .filter((t) => [...t.cells.values()].some((c) => c.app !== 0 || (c.gl ?? 0) !== 0))
+      .sort((a, b) => a.account - b.account || (a.vendor ?? 0) - (b.vendor ?? 0))
+  }, [rows, glAll, refs, masters.vendors])
+  const glMonths = new Set((glAll ?? []).map((g) => g.period))
+  const valueOf = (c: { app: number; gl: number | null } | undefined, p: string): number | null => {
+    if (measure === 'app') return c?.app ?? 0
+    if (!glMonths.has(p)) return null
+    if (measure === 'gl') return c?.gl ?? 0
+    return (c?.gl ?? 0) - (c?.app ?? 0)
+  }
+
+  function exportTrend() {
+    const head = ['科目コード', '科目名', '取引先コード', '取引先', '区分', ...months.map((p) => p.slice(0, 7))]
+    const body: (string | number)[][] = []
+    trend.forEach((t) => {
+      const an = masters.accounts.find((a) => a.code === t.account)?.name ?? ''
+      ;([['アプリ', 'app'], ['会計', 'gl'], ['差額', 'diff']] as const).forEach(([label, k]) => {
+        body.push([t.account, an, t.vendor ?? '', t.name, label, ...months.map((p) => {
+          const c = t.cells.get(p)
+          if (k === 'app') return c?.app ?? 0
+          if (!glMonths.has(p)) return ''
+          return k === 'gl' ? (c?.gl ?? 0) : (c?.gl ?? 0) - (c?.app ?? 0)
+        })])
+      })
+    })
+    downloadCsvUtf8([head, ...body], `取引先別残高_${months[0]?.slice(0, 7)}_${period.slice(0, 7)}.csv`)
+  }
 
   async function onFile(f: File | undefined) {
     setError(null); setMsg(null); setPending(null)
@@ -486,7 +551,87 @@ function VendorReconcile({ period, rows, refs }: { period: string; rows: Balance
         )}
       </section>
 
-      {!rows || !gl ? <Loading /> : (
+      <div className="toolbar">
+        <span className="seg">
+          <button className={view === 'month' ? 'on' : ''} onClick={() => setView('month')}>{monthLabel(period)}の残高</button>
+          <button className={view === 'trend' ? 'on' : ''} onClick={() => setView('trend')}>月別推移</button>
+        </span>
+        {view === 'trend' && (
+          <>
+            <label>表示
+              <select value={measure} onChange={(e) => setMeasure(e.target.value as typeof measure)}>
+                <option value="diff">差額（会計 − アプリ）</option>
+                <option value="app">アプリの残高</option>
+                <option value="gl">会計の残高</option>
+              </select>
+            </label>
+            <button onClick={exportTrend} disabled={!rows || !glAll}>CSV出力</button>
+            <span className="muted small">期間は画面右上で選びます。会計の残高・差額は、一覧表を取り込んだ月だけ表示します（取込なしは「—」）</span>
+          </>
+        )}
+      </div>
+
+      {view === 'trend' && (!rows || !glAll ? <Loading /> : (
+        [...new Set(trend.map((t) => t.account))].map((a) => {
+          const ts = trend.filter((t) => t.account === a)
+          return (
+            <section className="card" key={a}>
+              <h2>{a} {accName(a)}</h2>
+              <div className="table-wrap">
+                <table className="data compact matrix">
+                  <thead><tr><th>取引先</th>{months.map((p) => <th key={p} className="r">{monthLabel(p)}{measure !== 'app' && !glMonths.has(p) && <div className="muted small">未取込</div>}</th>)}</tr></thead>
+                  <tbody>
+                    {ts.map((t) => (
+                      <Fragment key={t.key}>
+                        <tr className="clickable" onClick={() => setOpen(open === t.key ? null : t.key)}>
+                          <td className="nowrap"><span className="mono">{t.vendor ?? '—'}</span>　{t.name || (t.vendor == null ? '（取引先未設定）' : '')}<span className="muted small">　{open === t.key ? '▲' : '▼'}</span></td>
+                          {months.map((p) => {
+                            const v = valueOf(t.cells.get(p), p)
+                            return <td key={p} className={`r mono${measure === 'diff' && v ? ' neg' : ''}`}>{v == null ? '—' : measure === 'diff' && v === 0 ? '一致' : v === 0 ? '0' : yen(v)}</td>
+                          })}
+                        </tr>
+                        {open === t.key && (
+                          <>
+                            {([['アプリ', 'app'], ['会計', 'gl'], ['差額', 'diff']] as const).map(([label, k]) => (
+                              <tr key={k} className="sub-row">
+                                <td className="small">　└ {label}</td>
+                                {months.map((p) => {
+                                  const c = t.cells.get(p)
+                                  const v = k === 'app' ? (c?.app ?? 0) : !glMonths.has(p) ? null : k === 'gl' ? (c?.gl ?? 0) : (c?.gl ?? 0) - (c?.app ?? 0)
+                                  return <td key={p} className={`r mono small${k === 'diff' && v ? ' neg' : ''}`}>{v == null ? '—' : yen(v)}</td>
+                                })}
+                              </tr>
+                            ))}
+                            {[...t.contracts].map((no) => {
+                              const c = refs.get(no)
+                              return (
+                                <tr key={no} className="sub-row">
+                                  <td className="small" colSpan={months.length + 1}>　└ 契約 {c ? <Link to={`/contracts/${c.id}`}>{no}</Link> : no}　{c ? propertyName(c.property_code) : ''} {c?.contract_name}</td>
+                                </tr>
+                              )
+                            })}
+                          </>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td>合計</td>
+                      {months.map((p) => {
+                        const vs = ts.map((t) => valueOf(t.cells.get(p), p))
+                        return <td key={p} className="r mono">{vs.every((v) => v == null) ? '—' : yen(vs.reduce<number>((s, v) => s + (v ?? 0), 0))}</td>
+                      })}
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
+          )
+        })
+      ))}
+
+      {view === 'month' && (!rows || !gl ? <Loading /> : (
         <>
           <div className="toolbar">
             <label className="check"><input type="checkbox" checked={diffOnly} onChange={(e) => setDiffOnly(e.target.checked)} disabled={!hasGl} /> 差額がある取引先だけ</label>
@@ -549,7 +694,7 @@ function VendorReconcile({ period, rows, refs }: { period: string; rows: Balance
             )
           })}
         </>
-      )}
+      ))}
     </>
   )
 }
