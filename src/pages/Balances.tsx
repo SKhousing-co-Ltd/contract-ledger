@@ -352,7 +352,18 @@ function Opening({ defaultPeriod, canEdit, refs, onChanged }: { defaultPeriod: s
       )}
       {canEdit && (
         <div className="row wrap add-row">
-          <Field label="契約ID（任意）"><input className="mono" value={add.contract_no} onChange={(e) => setAdd({ ...add, contract_no: e.target.value })} /></Field>
+          <Field label="契約（取引先名・物件・契約名で検索）">
+            <input className="mono" list="opening-contracts" placeholder="例：大阪ガス" value={add.contract_no} onChange={(e) => setAdd({ ...add, contract_no: e.target.value.trim() })} />
+            <datalist id="opening-contracts">
+              {[...refs.values()].map((c) => (
+                <option key={c.contract_no} value={String(c.contract_no)}>{`${c.vendor_name ?? masters.vendors.find((v) => v.code === c.vendor_code)?.name ?? ''}｜${propertyName(c.property_code)}｜${c.contract_name}`}</option>
+              ))}
+            </datalist>
+            {(() => {
+              const c = /^\d+$/.test(add.contract_no) ? refs.get(Number(add.contract_no)) : undefined
+              return c ? <span className="small muted">{c.vendor_name}｜{propertyName(c.property_code)}｜{c.contract_name}</span> : null
+            })()}
+          </Field>
           <Field label="科目"><AccountSelect value={add.account} onChange={(v) => setAdd({ ...add, account: v })} accounts={masters.accounts} filter={(a) => a.is_accrual} /></Field>
           <Field label="金額（正残でプラス）"><MoneyInput value={add.amount} onChange={(v) => setAdd({ ...add, amount: v })} /></Field>
           <Field label="メモ"><input value={add.note} onChange={(e) => setAdd({ ...add, note: e.target.value })} /></Field>
