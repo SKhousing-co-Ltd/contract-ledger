@@ -90,6 +90,8 @@ export default function ContractEdit() {
 
   // 読み込み・保存した時点の内容。これと違えば「未保存の変更あり」
   const baseline = useRef(snapshotOf(blank(), linesOf(blank(), [])))
+  // 読み込んだ時点の契約（金額・期間を書き換えるときの確認用）
+  const original = useRef<Contract | null>(null)
   const dirty = !loading && snapshotOf(form, items) !== baseline.current
   const { allowNextLeave } = useUnsavedGuard(dirty)
 
@@ -116,6 +118,7 @@ export default function ContractEdit() {
         ])
         const lines = linesOf(c, check(it) as ContractItem[], check(al) as Allocation[])
         baseline.current = snapshotOf(c, lines)
+        original.current = c
         setForm(c)
         setItems(lines)
         setHistory(check(h) as HistoryRow[])
@@ -266,6 +269,18 @@ export default function ContractEdit() {
       setError('物件・契約ID・契約名は必須です')
       return
     }
+    // 金額・期間・支払条件を書き換えるときは、新しい枝番にしなくてよいか確認する
+    const o = original.current
+    if (!isNew && o) {
+      const keys: [keyof Contract, string][] = [['amount_excl', '金額'], ['tax_amount', '消費税'], ['service_start', '利用開始'], ['billing_cycle', '請求サイクル'], ['payment_timing', '支払タイミング']]
+      const changed = keys.filter(([k]) => String(blankToNull(o[k]) ?? '') !== String(blankToNull(form[k]) ?? '')).map(([, l]) => l)
+      if (changed.length && !window.confirm(
+        `${form.contract_no}-${form.version} の${changed.join('・')}をそのまま書き換えます。\n` +
+        `過去の月も含めて、この枝番の計上がすべて新しい条件になります。\n\n` +
+        `途中の月から条件が変わる場合は「キャンセル」を押し、右上の「条件変更（新しい枝番を作る）」から新しい枝番を作ってください。\n\n` +
+        `このまま書き換えてよいですか？`,
+      )) return
+    }
     setBusy(true)
     try {
       const payload: Record<string, unknown> = {}
@@ -307,6 +322,7 @@ export default function ContractEdit() {
       const savedForm = { ...form, status: payload.status as string }
       setForm(savedForm)
       baseline.current = snapshotOf(savedForm, items)
+      original.current = savedForm as Contract
       setSaved('保存しました')
       if (isNew) {
         allowNextLeave()
@@ -373,7 +389,7 @@ export default function ContractEdit() {
           <>
             <Link className="button" to="/contracts">一覧へ</Link>
             {!isNew && !readOnly && form.version === latestVersion && (
-              <button onClick={() => setShowRev((v) => !v)}>改定（新しい枝番）</button>
+              <button onClick={() => setShowRev((v) => !v)}>条件変更（新しい枝番を作る）</button>
             )}
             {!readOnly && dirty && <span className="unsaved-badge">未保存の変更あり</span>}
             {!readOnly && (
@@ -387,6 +403,9 @@ export default function ContractEdit() {
       <ErrorBox error={error} />
       {saved && <Notice tone="ok">{saved}</Notice>}
       {readOnly && <Notice>閲覧のみです（編集権限がありません）。</Notice>}
+      {!isNew && !readOnly && form.version === latestVersion && (
+        <p className="muted small">「保存」はこの枝番（{form.contract_no}-{form.version}）を書き換えます。途中の月から金額・条件が変わるときは「条件変更（新しい枝番を作る）」を使ってください。</p>
+      )}
       {showRev && (
         <div className="card inline-form">
           <p>
@@ -397,7 +416,7 @@ export default function ContractEdit() {
             <Field label="改定後の開始日">
               <DateInput value={revDate || null} onChange={(v) => setRevDate(v ?? '')} />
             </Field>
-            <button className="primary" onClick={createRevision} disabled={busy}>枝番を作成して編集</button>
+            <button className="primary" onClick={createRevision} disabled={busy}>新しい枝番を作って開く</button>
             <button onClick={() => setShowRev(false)}>やめる</button>
           </div>
         </div>
@@ -562,7 +581,7 @@ export default function ContractEdit() {
               <Field label="請求サイクル">
                 <Select value={form.billing_cycle} onChange={(v) => upd('billing_cycle', v || null)} options={options('billing_cycle')} />
               </Field>
-              <Field label="初回請求日"><DateInput value={form.first_billing_date} onChange={(v) => upd('first_billing_date', v)} /></Field>
+              <Field label="初回支払日（参考）" hint="計算には使いません"><DateInput value={form.first_billing_date} onChange={(v) => upd('first_billing_date', v)} /></Field>
               <Field label="金額基準" hint="月額・年額＝定額／従量・手入力＝毎月実績を入力">
                 <Select value={form.amount_basis} onChange={(v) => upd('amount_basis', v || null)} options={options('amount_basis')} />
               </Field>
@@ -721,10 +740,16 @@ export default function ContractEdit() {
           </section>
 
           {/* ---------- 管理・証憑 ---------- */}
-          <details className="card collapsible" open={Boolean(form.ringi_no || form.contract_url || form.note2)}>
-            <summary><h2>管理・証憑</h2><span className="muted small">稟議書NO・契約書URL・インボイス区分・備考</span></summary>
+          <details className="card collapsible" open={Boolean(form.ringi_no || form.ringi_url || form.contract_url || form.note2)}>
+            <summary><h2>管理・証憑</h2><span className="muted small">稟議書NO・稟議書URL・契約書URL・インボイス区分・備考</span></summary>
             <div className="grid">
               <Field label="稟議書NO"><input value={form.ringi_no ?? ''} onChange={(e) => upd('ringi_no', e.target.value)} /></Field>
+              <Field label="稟議書URL" wide>
+                <div className="row tight">
+                  <input value={form.ringi_url ?? ''} onChange={(e) => upd('ringi_url', e.target.value)} />
+                  {form.ringi_url && <a className="button small" href={form.ringi_url} target="_blank" rel="noreferrer">開く</a>}
+                </div>
+              </Field>
               <Field label="契約書URL" wide>
                 <div className="row tight">
                   <input value={form.contract_url ?? ''} onChange={(e) => upd('contract_url', e.target.value)} />

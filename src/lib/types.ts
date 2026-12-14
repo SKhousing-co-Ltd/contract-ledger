@@ -102,6 +102,7 @@ export interface Contract {
   annual_start_month: number | null
   accounting_only: boolean
   ringi_no: string | null
+  ringi_url: string | null
   contract_url: string | null
   note2: string | null
   created_at?: string
@@ -259,7 +260,7 @@ export const FIELD_LABELS: Record<string, string> = {
   renewal_notice: '解約通知の方法・条件',
   notice_months: '解約通知（か月前）',
   renewal_term_months: '更新期間（か月）',
-  first_billing_date: '初回請求日',
+  first_billing_date: '初回支払日（参考）',
   billing_cycle: '請求サイクル',
   payment_timing: '当月分支払月',
   payment_method: '支払方法',
@@ -284,6 +285,7 @@ export const FIELD_LABELS: Record<string, string> = {
   annual_start_month: '年払対象開始月',
   accounting_only: '総務経理部のみ閲覧',
   ringi_no: '稟議書NO',
+  ringi_url: '稟議書URL',
   contract_url: '契約書URL',
   note2: '備考（管理・証憑）',
 }
