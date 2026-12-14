@@ -211,6 +211,12 @@ function Opening({ defaultPeriod, canEdit, refs, onChanged }: { defaultPeriod: s
     setSuggest(null)
   }, [load])
 
+  // 開いたときは、登録済みの開始残高がある月を表示する
+  useEffect(() => {
+    supabase.from('ct_opening_balances').select('period').order('period', { ascending: false }).limit(1)
+      .then((r) => { const p = (r.data as { period: string }[] | null)?.[0]?.period; if (p) setPeriod(p) })
+  }, [])
+
   async function preview() {
     setBusy(true)
     setError(null)
