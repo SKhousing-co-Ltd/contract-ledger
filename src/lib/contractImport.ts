@@ -58,6 +58,7 @@ export const IMPORT_COLUMNS: ImportColumn[] = [
   { key: 'recognition_method', label: '計上方式', kind: 'code', category: 'recognition_method', fallback: '月割', note: '空欄は月割', example: '' },
   { key: 'journal_date_rule', label: '仕訳日ルール', kind: 'code', category: 'journal_date_rule', fallback: '月末', note: '空欄は月末', example: '' },
   { key: 'ringi_no', label: '稟議書NO', kind: 'text', note: '', example: '' },
+  { key: 'ringi_url', label: '稟議書URL', kind: 'text', note: '', example: '' },
   { key: 'contract_url', label: '契約書URL', kind: 'text', note: '', example: '' },
   { key: 'note', label: '備考（請求・金額）', kind: 'text', note: '', example: '' },
   { key: 'note2', label: '備考（管理・証憑）', kind: 'text', note: '', example: '' },
